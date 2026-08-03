@@ -1,10 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-
-_BATCH_NORM = nn.BatchNorm2d
-
-_BOTTLENECK_EXPANSION = 4
+from model.base import _BATCH_NORM, _BOTTLENECK_EXPANSION, _Decoder, ConRu, ConRuT
 
 # Conv, Batchnorm, Relu layers, basic building block.
 class _ConvBnReLU(nn.Sequential):
@@ -119,21 +116,6 @@ class _ASPP(nn.Module):
 
 
 
-# Decoder layer constricted using these 2 blocks
-def ConRu(in_channels, out_channels, kernel, padding):
-    return nn.Sequential(
-        nn.Conv2d(in_channels, out_channels, kernel, padding=padding),
-        nn.ReLU(inplace=True)
-    )
-
-def ConRuT(in_channels, out_channels, kernel, padding):
-    return nn.Sequential(
-        nn.ConvTranspose2d(in_channels, out_channels, kernel, stride=2, padding=padding),
-        nn.ReLU(inplace=True)
-    )
-
-
-
 class PMNet(nn.Module):
 
     def __init__(self, n_blocks, atrous_rates, multi_grids, output_stride):
@@ -202,6 +184,6 @@ class PMNet(nn.Module):
         xup0 = F.interpolate(xup0, size=x.shape[2:], mode="bilinear", align_corners=False)
         xup0 = torch.cat([xup0, x], dim=1)
         xup00 = self.conv_up00(xup0)
-        
+
         return xup00
 

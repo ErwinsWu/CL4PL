@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.idea/
+.vscode/
+
+# Local data and generated experiment artifacts
+USC/
+UCLA/
+Boston/
+checkpoints/
+logs/
+outputs/
+*.pth
+*.pt

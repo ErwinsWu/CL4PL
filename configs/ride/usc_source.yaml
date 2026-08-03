@@ -1,0 +1,37 @@
+dataset:
+  dataset_name: USC
+  dataset: ./USC/
+  batch_size: 32
+  num_workers: 4
+  train_ratio: 0.7
+  test_ratio: 0.2
+  num_channels: 2
+  limit_sample_seed: 42
+
+model:
+  model_name: VANILLA
+  task: USC
+  tasks: [USC, UCLA, Boston]
+  save_dir: checkpoints/ride/usc
+
+training:
+  num_epochs: 120
+  lr: 0.00005
+  seed: 42
+  train_flag: true
+  continue_train: false
+  last_epoch: 0
+  best_val_loss: .inf
+  early_stopping_patience: 30
+  early_stopping_min_delta: 0.0001
+  loss: MSE
+  weight_decay: 0
+  checkpoint_path: checkpoints/ride/usc
+  gpu_id: 0
+
+logs:
+  train_logger_path: logs/ride/usc
+  test_logger_path: logs/ride/usc
+
+evaluation:
+  model_path: checkpoints/ride/usc
