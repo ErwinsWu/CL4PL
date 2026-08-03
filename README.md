@@ -1,87 +1,123 @@
-# Hold on to What You've Got: Preventing Knowledge Decay in Path Loss Map Prediction
+# RIDE: Parameter-Efficient Sequential Domain Expansion for Path-Loss Map Prediction
 
-<!-- 在这里放一些徽章 (Badges)，非常专业。可以从 shields.io 生成 -->
-<!-- 例如: Paper, Code License, Python Version -->
-<!-- <p align="center">
-  <a href="[你的论文PDF链接，例如arXiv链接]">
-    <img src="https://img.shields.io/badge/Paper-arXiv-red?style=flat-square" alt="Paper">
-  </a>
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="License">
-  </a>
-  <img src="https://img.shields.io/badge/Python-3.8%2B-blue?style=flat-square" alt="Python">
-</p>
+This repository contains the PyTorch implementation of **RIDE**, a deployment-oriented method for expanding a path-loss map predictor from a source domain to successive target domains.
 
-Official PyTorch implementation for the paper: **"[Your Paper Title]"**.
+RIDE keeps the shared PMNet encoder fixed after source training and allocates a domain-specific decoder plus lightweight residual correction and FiLM modules for each target. Two training-only selections determine where residual modules are inserted and whether a target uses LRRA or NLRRA. Earlier domain routes remain available without retraining.
 
-[作者1]([作者1主页链接]), [作者2]([作者2主页链接]), ...
-[你的大学或机构] -->
+## Method overview
 
-### **Abstract**
-> Accurate path loss map prediction is critical for designing future wireless networks, yet traditional models struggle to cope with the complexity of diverse urban environments. While deep learning (DL) has emerged as a powerful solution, existing models often fail to generalize across these environments and suffer from catastrophic forgetting when sequentially updated, limiting their practical deployment. To address these critical challenges, this paper introduces, for the first time, a continual learning framework specifically designed for path loss map prediction. Our proposed method enhances a standard encoder-decoder architecture with a novel structure-optimized adaptation strategy. This strategy incorporates three key components: 1) a lightweight Scalable Task-Adaptive Module (STAM) to capture environment-specific features in the encoder; 2) a Residual Attention Map Module (RAMM) to refine feature representations between the encoder and decoder; and 3) a multi-decoder architecture to provide dedicated reconstruction pathways for each task. By freezing the shared backbone and only training these lightweight, task-specific modules, our framework efficiently adapts to new environments while preserving previously acquired knowledge. Extensive experiments on three distinct urban datasets demonstrate that our method not only significantly mitigates catastrophic forgetting but also exhibits positive forward transfer, where knowledge from previous tasks enhances learning on new ones. Furthermore, our framework shows remarkable robustness to the order of sequential tasks and achieves a superior balance between predictive accuracy and parameter efficiency compared to a wide range of continual learning baselines. 
+The current implementation provides:
 
----
+- a shared PMNet encoder and domain-specific decoder routes;
+- sparse residual insertion selected from source/target feature shift;
+- LRRA and nonlinear LRRA (NLRRA) residual correction;
+- optional task-specific FiLM calibration at the selected sites;
+- the canonical `USC -> UCLA -> Boston` sequential adaptation protocol;
+- evaluation with MSE, RMSE, MAE, R2, SSIM, and PSNR under one common evaluator.
 
-## 🌟 Visual Abstract / Model Architecture
+The selection utilities consume training inputs and intermediate activations only. Validation data may select the training checkpoint; test data are reserved for final evaluation.
 
-<!-- 在这里放一张最能代表你工作的图，比如你的模型架构图。这是吸引读者的利器！ -->
-<p align="center">
-  <img src="figure/overall.svg" width="800">
-  <br>
-  <em>An overview of our proposed framework. It consists of a shared backbone, task-specific modules (STAM, RAMM), and a multi-decoder head.</em>
-</p>
+## Repository layout
 
+```text
+configs/ride/                  Reproducible source and target templates
+model/pmnet.py                 Source PMNet predictor
+model/pmnet_lrra.py            RIDE routes, LRRA/NLRRA, and FiLM
+scripts/selection/             Training-only site and adapter selection
+dataloader.py                  Canonical seeded dataset split
+train_ride.py                  Source and target training entry point
+eval_ride.py                   Common route evaluator
+```
 
-## ✨ Main Contributions
-*   To the best of our knowledge, this is the first work to introduce continual learning to the domain of path loss map prediction to address model adaptability and catastrophic forgetting.
-*   We propose a continual learning framework based on a dynamic architectural approach, which integrates novel task-specific modules (STAM, RAMM) into a multi-decoder structure. This allows the model to expand its capacity for new tasks, enabling rapid adaptation while preserving shared knowledge.
-*   We provide a comprehensive empirical evaluation on multiple urban datasets, establishing a new benchmark and demonstrating our method's superior performance in mitigating forgetting, enabling knowledge transfer, and balancing accuracy with efficiency.
+The earlier continual-learning baselines and their configuration files are retained for comparison.
 
+## Installation
 
-## 🔧 Installation
+```bash
+git clone git@github.com:ErwinsWu/CL4PL.git
+cd CL4PL
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
 
-1.  **Clone the repository:**
-    ```bash
-    git clone https://github.com/ErwinsWu/CL4PL.git
-    ```
+Place each dataset at `./USC`, `./UCLA`, and `./Boston`, or edit the paths in the YAML files. Dataset directories are intentionally excluded from Git.
 
-2.  **Create a virtual environment (recommended):**
-    ```bash
-    conda create -n your_env_name python=3.8
-    conda activate your_env_name
-    ```
+## Canonical workflow
 
-3.  **Install dependencies:**
-    We provide a `requirements.txt` file for easy installation.
-    ```bash
-    pip install -r requirements.txt
-    ```
+### 1. Train the source predictor
 
-## 🚀 Usage
+```bash
+python train_ride.py --config configs/ride/usc_source.yaml
+```
 
-Our project uses `.yaml` configuration files located in the `configs/` directory to manage all experiments. To run training or evaluation, you first need to configure the appropriate `.yaml` file and then execute the corresponding Python script.
+The canonical split is 70% training, 20% test, and 10% validation with split seed 42.
 
-### 1. Configure Your Experiment
+### 2. Select sites and adapter family
 
-Navigate to the `configs/` directory. You will find template configuration files for different models and scenarios. 
+First cache source statistics while the source data are available:
 
-### 2. How to Run Experiments
-#### A. Training a Model (Continual Learning)
-To train a model (e.g., LRRA) on a sequence of tasks:
+```bash
+python scripts/selection/diagnose_adapter_family.py prepare-source-stats \
+  --checkpoint checkpoints/ride/usc/USC_best_model_state_dict.pth \
+  --old_dataset ./USC/ \
+  --source_stats outputs/selection/usc_source_stats.json
+```
 
-1.  **Configure:**
-Open a config file like configs/lrra.yaml. Set the model.tasks list and other hyperparameters as needed.
+Then diagnose each target without target labels:
 
-2.  **Run Training:**
-    ```bash
-    python train.py --config 'configs/lrra.yaml'
-    ```
+```bash
+python scripts/selection/diagnose_adapter_family.py diagnose-target \
+  --checkpoint checkpoints/ride/usc/USC_best_model_state_dict.pth \
+  --new_domain UCLA --new_dataset ./UCLA/ \
+  --source_stats outputs/selection/usc_source_stats.json \
+  --output outputs/selection/ucla_family.json
 
-    The script will sequentially train the model on each environment specified in the tasks list. Checkpoints and logs will be saved in the directories defined in the config.
-#### B. Evaluating a Trained Model
-1.  **Configure:** Use an evaluation config file or modify a training one. Ensure evaluation.model_path points to the directory with your saved checkpoints.
-2.  **Run Evaluation:**
-    ```Bash
-    python eval.py --config 'configs/lrra.yaml'
-    ```
-    The evaluation results will be printed to the console.
+python scripts/selection/analyze_adapter_site_shift.py prepare-source-stats \
+  --checkpoint checkpoints/ride/usc/USC_best_model_state_dict.pth \
+  --source-data ./USC/ \
+  --source-stats outputs/selection/usc_site_stats.pt
+
+python scripts/selection/analyze_adapter_site_shift.py diagnose-target \
+  --checkpoint checkpoints/ride/usc/USC_best_model_state_dict.pth \
+  --target-data ./UCLA/ \
+  --target-task UCLA \
+  --source-stats outputs/selection/usc_site_stats.pt \
+  --output outputs/selection/ucla_sites.json
+```
+
+Run each script with `--help` for all arguments. Copy the selected module names and adapter decision into the target YAML. The checked-in UCLA and Boston templates contain the routes used by the canonical experiments.
+
+### 3. Expand to UCLA and Boston
+
+```bash
+python train_ride.py --config configs/ride/ucla_target.yaml
+python train_ride.py --config configs/ride/boston_target.yaml
+```
+
+Each target template uses 1,331 training samples, equal to 10% of the USC training-set size in the canonical protocol. Update the Boston `pretrained_model` path if your UCLA checkpoint directory differs.
+
+### 4. Evaluate all available routes
+
+```bash
+python eval_ride.py \
+  --config configs/ride/boston_target.yaml \
+  --checkpoint checkpoints/ride/boston/Boston_best_model_state_dict.pth \
+  --tasks USC UCLA Boston \
+  --output_csv outputs/ride_metrics.csv
+```
+
+The final-stage configuration retains the distinct UCLA and Boston masks, so every task is evaluated through its own saved route.
+
+## Reproducibility notes
+
+- Sequence: `USC -> UCLA -> Boston`.
+- Split: seeded random 0.7/0.2/0.1 partition with seed 42.
+- Target adaptation budget: 1,331 target training samples.
+- Shared encoder and earlier routes are frozen during target adaptation.
+- Checkpoints are selected by validation MSE; test metrics do not enter selection.
+- Data, full logs, and checkpoints are not distributed in this repository.
+
+## Legacy baselines
+
+The original `train.py`, `eval.py`, baseline model files, and top-level YAML configurations remain available to reproduce the repository's earlier FE, EWC, MAS, distillation, parallel-adapter, series-adapter, RCM, fine-tuning, and LRRA baselines.

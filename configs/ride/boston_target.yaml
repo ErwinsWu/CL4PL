@@ -1,0 +1,78 @@
+dataset:
+  dataset_name: Boston
+  dataset: ./Boston/
+  batch_size: 32
+  num_workers: 4
+  train_ratio: 0.7
+  test_ratio: 0.2
+  num_channels: 2
+  limit_samples: 1331
+  limit_sample_seed: 42
+
+model:
+  model_name: LRRA
+  task: Boston
+  tasks: [USC, UCLA, Boston]
+  save_dir: checkpoints/ride/boston
+  pretrained_model: checkpoints/ride/ucla/UCLA_best_model_state_dict.pth
+  decoder_init_source: USC
+  use_lrra: true
+  use_bnra: false
+  use_stam: false
+  use_multi_dec: true
+  use_dec_lrra: false
+  adapter_type: lrra
+  adapter_type_by_task:
+    USC: nlrra
+    UCLA: nlrra
+    Boston: lrra
+  lrra_rank: 16
+  lrra_alpha: 16
+  use_film: true
+  freeze_encoder: true
+  freeze_mode: task
+  lrra_active_modules: &domain_routes
+    USC: []
+    UCLA:
+      - aspp.imagepool
+      - fc1
+      - aspp.c1
+      - aspp.c2
+      - aspp.c0
+      - layer5.block2
+      - layer5.block3
+      - layer5.block1
+    Boston:
+      - aspp.imagepool
+      - fc1
+      - layer1
+      - layer2.block1
+      - layer5.block1
+      - layer2.block2
+      - layer5.block2
+      - aspp.c0
+      - aspp.c1
+      - layer5.block3
+  film_active_modules: *domain_routes
+
+training:
+  num_epochs: 120
+  lr: 0.00005
+  seed: 42
+  train_flag: true
+  continue_train: false
+  last_epoch: 0
+  best_val_loss: .inf
+  early_stopping_patience: 30
+  early_stopping_min_delta: 0.0001
+  loss: MSE
+  weight_decay: 0
+  checkpoint_path: checkpoints/ride/boston
+  gpu_id: 0
+
+logs:
+  train_logger_path: logs/ride/boston
+  test_logger_path: logs/ride/boston
+
+evaluation:
+  model_path: checkpoints/ride/boston
