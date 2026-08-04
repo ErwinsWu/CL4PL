@@ -95,7 +95,6 @@ def load_model(args: argparse.Namespace, device: torch.device) -> torch.nn.Modul
         tasks=args.tasks,
         use_lrra=False,
         use_bnra=False,
-        use_stam=False,
         use_multi_dec=True,
     )
     model = load_pretrained_model(model, args.checkpoint, mapping=args.mapping)

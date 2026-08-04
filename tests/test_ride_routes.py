@@ -26,7 +26,7 @@ class RideRouteMaskTest(unittest.TestCase):
 
         self.assertTrue(layer.use_lrra)
         self.assertTrue(layer.use_film)
-        self.assertEqual(layer.adapter["UCLA"].__class__.__name__, "_ChannelAdapter")
+        self.assertEqual(layer.adapter["UCLA"].__class__.__name__, "_NLRRA")
         self.assertEqual(layer.adapter["Boston"].__class__.__name__, "_LRRA")
 
         inputs = torch.randn(1, 2, 4, 4)

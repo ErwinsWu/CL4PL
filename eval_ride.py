@@ -117,12 +117,10 @@ def main():
     parser.add_argument("--output_csv", default="")
     parser.add_argument("--use_lrra", action="store_true")
     parser.add_argument("--use_bnra", action="store_true")
-    parser.add_argument("--use_stam", action="store_true")
-    parser.add_argument("--use_dec_lrra", action="store_true")
     parser.add_argument("--lrra_rank", type=int, default=16)
     parser.add_argument("--lrra_alpha", type=int, default=None)
     parser.add_argument("--lrra_active_modules", nargs="*", default=None)
-    parser.add_argument("--adapter_type", choices=["lrra", "nlrra", "spatial", "channel"], default="lrra")
+    parser.add_argument("--adapter_type", choices=["lrra", "nlrra"], default="lrra")
     parser.add_argument("--adapter_type_by_task", default="")
     parser.add_argument("--use_film", action="store_true")
     parser.add_argument("--film_active_modules", nargs="*", default=None)
@@ -148,9 +146,7 @@ def main():
         ["USC", "UCLA", "Boston"],
         use_lrra=route_config.get("use_lrra", args.use_lrra),
         use_bnra=route_config.get("use_bnra", args.use_bnra),
-        use_stam=route_config.get("use_stam", args.use_stam),
         use_multi_dec=route_config.get("use_multi_dec", True),
-        use_dec_lrra=route_config.get("use_dec_lrra", args.use_dec_lrra),
         lrra_active_modules=route_config.get("lrra_active_modules", args.lrra_active_modules),
         lrra_rank=int(route_config.get("lrra_rank", args.lrra_rank)),
         lrra_alpha=int(route_config.get("lrra_alpha", args.lrra_alpha)),
