@@ -22,26 +22,7 @@ class _LRRA(nn.Module):
         return out
 
 
-class _SpatialAdapter(nn.Module):
-    def __init__(self, in_features, out_features, rank=16, alpha=16, stride=1):
-        super().__init__()
-        self.rank = rank
-        self.alpha = alpha
-        self.down = nn.Conv2d(in_features, rank, kernel_size=1, stride=stride, bias=False)
-        self.act = nn.GELU()
-        self.spatial = nn.Conv2d(rank, rank, kernel_size=3, padding=1, groups=rank, bias=False)
-        self.up = nn.Conv2d(rank, out_features, kernel_size=1, bias=False)
-        nn.init.zeros_(self.up.weight)
-
-    def forward(self, x):
-        out = self.down(x)
-        out = self.act(out)
-        out = self.spatial(out)
-        out = self.up(out) * (self.alpha / self.rank)
-        return out
-
-
-class _ChannelAdapter(nn.Module):
+class _NLRRA(nn.Module):
     def __init__(self, in_features, out_features, rank=16, alpha=16, stride=1):
         super().__init__()
         self.rank = rank
@@ -71,10 +52,8 @@ class _TaskFiLM(nn.Module):
 def _make_adapter(adapter_type, in_features, out_features, rank=16, alpha=16, stride=1):
     if adapter_type == "lrra":
         return _LRRA(in_features, out_features, rank=rank, alpha=alpha, stride=stride)
-    if adapter_type == "spatial":
-        return _SpatialAdapter(in_features, out_features, rank=rank, alpha=alpha, stride=stride)
-    if adapter_type in {"channel", "nlrra"}:
-        return _ChannelAdapter(in_features, out_features, rank=rank, alpha=alpha, stride=stride)
+    if adapter_type == "nlrra":
+        return _NLRRA(in_features, out_features, rank=rank, alpha=alpha, stride=stride)
     raise ValueError(f"Unknown adapter_type: {adapter_type}")
 
 
@@ -292,25 +271,14 @@ class _Stem(nn.Module):
     """
 
     def __init__(self, out_ch, in_ch=2, tasks=['USC','Boston','UCLA','SH'],
-                 legacy_input_indices=None,
-                 new_input_adapter_indices=None,
                  use_lrra=True, use_bnra=True, active_modules=None,
                  lrra_rank=16, lrra_alpha=16, adapter_type="lrra", adapter_type_by_task=None,
                  use_film=False, film_active_modules=None):
         super(_Stem, self).__init__()
-        self.in_ch = in_ch
-        self.legacy_input_indices = legacy_input_indices or list(range(min(in_ch, 2)))
-        self.legacy_in_ch = len(self.legacy_input_indices)
-        legacy_real_indices = {idx for idx in self.legacy_input_indices if idx >= 0}
-        self.new_input_adapter_indices = (
-            new_input_adapter_indices
-            if new_input_adapter_indices is not None
-            else [idx for idx in range(in_ch) if idx not in legacy_real_indices]
-        )
         self.add_module(
             "conv1",
             _ConvBnReLUwithLRRA(
-                self.legacy_in_ch, out_ch, 7, 2, 3, 1, tasks,
+                in_ch, out_ch, 7, 2, 3, 1, tasks,
                 use_lrra=use_lrra, use_bnra=use_bnra,
                 lrra_name="layer1", active_modules=active_modules,
                 lrra_rank=lrra_rank, lrra_alpha=lrra_alpha,
@@ -320,29 +288,11 @@ class _Stem(nn.Module):
                 film_active_modules=film_active_modules
             )
         )
-        self.input_shape_adapters = nn.ModuleDict()
-        for idx in self.new_input_adapter_indices:
-            adapter = nn.Conv2d(1, out_ch, 7, 2, 3, bias=False)
-            nn.init.zeros_(adapter.weight)
-            self.input_shape_adapters[str(idx)] = adapter
         self.add_module("pool", nn.MaxPool2d(2, 2, 1, ceil_mode=True))
-
-    def _legacy_input(self, x):
-        channels = []
-        for idx in self.legacy_input_indices:
-            if idx < 0:
-                channels.append(torch.zeros_like(x[:, :1, :, :]))
-            else:
-                channels.append(x[:, idx:idx + 1, :, :])
-        return torch.cat(channels, dim=1)
 
     def forward(self, x):
         x,task = x
-        legacy_x = self._legacy_input(x)
-        h,_ = self.conv1((legacy_x,task))
-        for idx, adapter in self.input_shape_adapters.items():
-            ch = x[:, int(idx):int(idx) + 1, :, :]
-            h = h + adapter(ch)
+        h,_ = self.conv1((x,task))
         h = self.pool(h)
 
         return h,task
@@ -446,42 +396,9 @@ class _ASPP(nn.Module):
 
 
 
-class _ResidualAttention(nn.Module):
-    def __init__(self, in_ch):
-        super(_ResidualAttention, self).__init__()
-        self.conv1 = nn.Conv2d(in_ch, in_ch//16, 1, 1, 0, 1, bias=False)
-        self.conv2 = nn.Conv2d(in_ch//16, in_ch, 1, 1, 0, 1, bias=True)
-        self.relu = nn.ReLU()
-        self.sigmoid = nn.Sigmoid()
-
-        nn.init.kaiming_uniform_(self.conv1.weight,a=1)
-        nn.init.constant_(self.conv2.weight,0.0)
-
-        nn.init.constant_(self.conv2.bias, -10.0)
-
-
-    def forward(self, x):
-        identity,task = x
-        out = self.conv1(x[0])
-        out = self.relu(out)
-        out = self.conv2(out)
-        out = self.sigmoid(out)
-        out = out * identity
-        out = out + identity
-        return out,task
-
 class _Decoder(nn.Module):
-    def __init__(self, input_channels=2, legacy_input_indices=None, new_input_adapter_indices=None):
+    def __init__(self, input_channels=2):
         super(_Decoder, self).__init__()
-        self.input_channels = input_channels
-        self.legacy_input_indices = legacy_input_indices or list(range(min(input_channels, 2)))
-        self.legacy_input_channels = len(self.legacy_input_indices)
-        legacy_real_indices = {idx for idx in self.legacy_input_indices if idx >= 0}
-        self.new_input_adapter_indices = (
-            new_input_adapter_indices
-            if new_input_adapter_indices is not None
-            else [idx for idx in range(input_channels) if idx not in legacy_real_indices]
-        )
         self.conv_up5 = ConRu(512, 512, 3, 1)
         self.conv_up4 = ConRu(512+512, 512, 3, 1)
         self.conv_up3 = ConRuT(512+512, 256, 3, 1)
@@ -490,28 +407,13 @@ class _Decoder(nn.Module):
 
         self.conv_up0 = ConRu(256+64, 128, 3, 1)
         self.conv_up00 = nn.Sequential(
-                         nn.Conv2d(128+self.legacy_input_channels, 64, kernel_size=3, padding=1),
+                         nn.Conv2d(128+input_channels, 64, kernel_size=3, padding=1),
                          nn.BatchNorm2d(64),
                          nn.ReLU(),
                          nn.Conv2d(64, 64, kernel_size=3, padding=1),
                          nn.BatchNorm2d(64),
                          nn.ReLU(),
                          nn.Conv2d(64, 1, kernel_size=3, padding=1))
-        self.decoder_input_shape_adapters = nn.ModuleDict()
-        for idx in self.new_input_adapter_indices:
-            adapter = nn.Conv2d(129, 64, kernel_size=3, padding=1, bias=False)
-            nn.init.zeros_(adapter.weight)
-            self.decoder_input_shape_adapters[str(idx)] = adapter
-
-    def _legacy_input(self, x):
-        channels = []
-        for idx in self.legacy_input_indices:
-            if idx < 0:
-                channels.append(torch.zeros_like(x[:, :1, :, :]))
-            else:
-                channels.append(x[:, idx:idx + 1, :, :])
-        return torch.cat(channels, dim=1)
-
     def forward(self,x8,skip_connections):
         x, x1, x2, x3, x4, x5 = skip_connections
         xup5 = self.conv_up5(x8)
@@ -527,91 +429,8 @@ class _Decoder(nn.Module):
         xup0 = self.conv_up0(xup1)
 
         xup0 = F.interpolate(xup0, size=x.shape[2:], mode="bilinear", align_corners=False)
-        legacy_x = self._legacy_input(x)
-        xup0_legacy = torch.cat([xup0, legacy_x], dim=1)
-        h = self.conv_up00[0](xup0_legacy)
-        for idx, adapter in self.decoder_input_shape_adapters.items():
-            ch = x[:, int(idx):int(idx) + 1, :, :]
-            h = h + adapter(torch.cat([xup0, ch], dim=1))
-        xup00 = self.conv_up00[1:](h)
+        xup00 = self.conv_up00(torch.cat([xup0, x], dim=1))
 
-        return xup00
-
-
-class _DecoderWithLRRA(nn.Module):
-    """Exp 7: Decoder with LRRA adapters on Conv layers (no BNRA, Decoder has no BN)"""
-    def __init__(self, tasks, rank=16, alpha=16, input_channels=2,
-                 legacy_input_indices=None, new_input_adapter_indices=None):
-        super(_DecoderWithLRRA, self).__init__()
-        self.input_channels = input_channels
-        self.legacy_input_indices = legacy_input_indices or list(range(min(input_channels, 2)))
-        self.legacy_input_channels = len(self.legacy_input_indices)
-        legacy_real_indices = {idx for idx in self.legacy_input_indices if idx >= 0}
-        self.new_input_adapter_indices = (
-            new_input_adapter_indices
-            if new_input_adapter_indices is not None
-            else [idx for idx in range(input_channels) if idx not in legacy_real_indices]
-        )
-        self.conv_up5 = ConRu(512, 512, 3, 1)
-        self.conv_up4 = ConRu(512+512, 512, 3, 1)
-        self.conv_up3 = ConRuT(512+512, 256, 3, 1)
-        self.conv_up2 = ConRu(256+256, 256, 3, 1)
-        self.conv_up1 = ConRu(256+256, 256, 3, 1)
-        self.conv_up0 = ConRu(256+64, 128, 3, 1)
-        self.conv_up00 = nn.Sequential(
-                         nn.Conv2d(128+self.legacy_input_channels, 64, kernel_size=3, padding=1),
-                         nn.BatchNorm2d(64),
-                         nn.ReLU(),
-                         nn.Conv2d(64, 64, kernel_size=3, padding=1),
-                         nn.BatchNorm2d(64),
-                         nn.ReLU(),
-                         nn.Conv2d(64, 1, kernel_size=3, padding=1))
-        self.decoder_input_shape_adapters = nn.ModuleDict()
-        for idx in self.new_input_adapter_indices:
-            adapter = nn.Conv2d(129, 64, kernel_size=3, padding=1, bias=False)
-            nn.init.zeros_(adapter.weight)
-            self.decoder_input_shape_adapters[str(idx)] = adapter
-
-        # Task-specific LRRA adapters for each Conv layer
-        self.adapter_up5 = nn.ModuleDict({t: _LRRA(512, 512, rank, alpha) for t in tasks})
-        self.adapter_up4 = nn.ModuleDict({t: _LRRA(512+512, 512, rank, alpha) for t in tasks})
-        self.adapter_up3 = nn.ModuleDict({t: _LRRA(512+512, 256, rank, alpha) for t in tasks})
-        self.adapter_up2 = nn.ModuleDict({t: _LRRA(256+256, 256, rank, alpha) for t in tasks})
-        self.adapter_up1 = nn.ModuleDict({t: _LRRA(256+256, 256, rank, alpha) for t in tasks})
-        self.adapter_up0 = nn.ModuleDict({t: _LRRA(256+64, 128, rank, alpha) for t in tasks})
-
-    def _legacy_input(self, x):
-        channels = []
-        for idx in self.legacy_input_indices:
-            if idx < 0:
-                channels.append(torch.zeros_like(x[:, :1, :, :]))
-            else:
-                channels.append(x[:, idx:idx + 1, :, :])
-        return torch.cat(channels, dim=1)
-
-    def forward(self, x8, skip_connections, task):
-        x, x1, x2, x3, x4, x5 = skip_connections
-        xup5 = self.conv_up5(x8) + self.adapter_up5[task](x8)
-        xup5 = torch.cat([xup5, x5], dim=1)
-        xup4 = self.conv_up4(xup5) + self.adapter_up4[task](xup5)
-        xup4 = torch.cat([xup4, x4], dim=1)
-        xup3_conv = self.conv_up3(xup4)
-        xup3 = xup3_conv + F.interpolate(self.adapter_up3[task](xup4), size=xup3_conv.shape[2:], mode='bilinear', align_corners=False)
-        xup3 = torch.cat([xup3, x3], dim=1)
-        xup2 = self.conv_up2(xup3) + self.adapter_up2[task](xup3)
-        xup2 = torch.cat([xup2, x2], dim=1)
-        xup1 = self.conv_up1(xup2) + self.adapter_up1[task](xup2)
-        xup1 = torch.cat([xup1, x1], dim=1)
-        xup0 = self.conv_up0(xup1) + self.adapter_up0[task](xup1)
-
-        xup0 = F.interpolate(xup0, size=x.shape[2:], mode="bilinear", align_corners=False)
-        legacy_x = self._legacy_input(x)
-        xup0_legacy = torch.cat([xup0, legacy_x], dim=1)
-        h = self.conv_up00[0](xup0_legacy)
-        for idx, adapter in self.decoder_input_shape_adapters.items():
-            ch = x[:, int(idx):int(idx) + 1, :, :]
-            h = h + adapter(torch.cat([xup0, ch], dim=1))
-        xup00 = self.conv_up00[1:](h)
         return xup00
 
 
@@ -619,16 +438,13 @@ class PMNet(nn.Module):
 
     def __init__(self, n_blocks, atrous_rates, multi_grids, output_stride,
                  tasks=['USC','Boston','UCLA','SH'],
-                 use_lrra=True, use_bnra=True, use_stam=True, use_multi_dec=True,
-                 use_dec_lrra=False, lrra_active_modules=None,
+                 use_lrra=True, use_bnra=True, use_multi_dec=True,
+                 lrra_active_modules=None,
                  lrra_rank=16, lrra_alpha=16, adapter_type="lrra", adapter_type_by_task=None,
-                 use_film=False, film_active_modules=None, input_channels=2,
-                 legacy_input_indices=None, new_input_adapter_indices=None):
+                 use_film=False, film_active_modules=None, input_channels=2):
         super(PMNet, self).__init__()
 
-        self.use_stam = use_stam
         self.use_multi_dec = use_multi_dec
-        self.use_dec_lrra = use_dec_lrra
         self.tasks = tasks
         self.lrra_active_modules = _normalize_active_modules(lrra_active_modules)
         self.lrra_rank = lrra_rank
@@ -638,13 +454,6 @@ class PMNet(nn.Module):
         self.use_film = use_film
         self.film_active_modules = _normalize_active_modules(film_active_modules)
         self.input_channels = input_channels
-        self.legacy_input_indices = legacy_input_indices or list(range(min(input_channels, 2)))
-        legacy_real_indices = {idx for idx in self.legacy_input_indices if idx >= 0}
-        self.new_input_adapter_indices = (
-            new_input_adapter_indices
-            if new_input_adapter_indices is not None
-            else [idx for idx in range(input_channels) if idx not in legacy_real_indices]
-        )
 
         if output_stride == 8:
             s = [1, 2, 1, 1]
@@ -656,8 +465,6 @@ class PMNet(nn.Module):
         # Encoder
         ch = [64 * 2 ** p for p in range(6)]
         self.layer1 = _Stem(ch[0], in_ch=input_channels, tasks=tasks,
-                            legacy_input_indices=self.legacy_input_indices,
-                            new_input_adapter_indices=self.new_input_adapter_indices,
                             use_lrra=use_lrra,
                             use_bnra=use_bnra, active_modules=self.lrra_active_modules,
                             lrra_rank=lrra_rank, lrra_alpha=lrra_alpha,
@@ -717,36 +524,14 @@ class PMNet(nn.Module):
             film_active_modules=self.film_active_modules
         )
 
-        # Attention (STAM)
-        if use_stam:
-            self.attention = nn.ModuleDict({task: _ResidualAttention(512) for task in tasks})
-
         # Decoder
-        if use_dec_lrra:
-            # Exp 7: Decoder with LRRA adapters (frozen decoder + task-specific adapters)
+        if use_multi_dec:
             self.decoder = nn.ModuleDict({
-                task: _DecoderWithLRRA(
-                    tasks, input_channels=input_channels,
-                    legacy_input_indices=self.legacy_input_indices,
-                    new_input_adapter_indices=self.new_input_adapter_indices
-                )
-                for task in tasks
-            })
-        elif use_multi_dec:
-            self.decoder = nn.ModuleDict({
-                task: _Decoder(
-                    input_channels=input_channels,
-                    legacy_input_indices=self.legacy_input_indices,
-                    new_input_adapter_indices=self.new_input_adapter_indices
-                )
+                task: _Decoder(input_channels=input_channels)
                 for task in tasks
             })
         else:
-            self.decoder = _Decoder(
-                input_channels=input_channels,
-                legacy_input_indices=self.legacy_input_indices,
-                new_input_adapter_indices=self.new_input_adapter_indices
-            )
+            self.decoder = _Decoder(input_channels=input_channels)
 
     def forward(self, x):
         # Encoder
@@ -759,16 +544,10 @@ class PMNet(nn.Module):
         x7 = self.aspp(x6)
         x8 = self.fc1(x7)
 
-        # Attention (STAM)
-        if self.use_stam:
-            x8 = self.attention[x[1]](x8)
-
         skip_connections = (x[0], x1[0], x2[0], x3[0], x4[0], x5[0])
 
         # Decoder
-        if self.use_dec_lrra:
-            xup00 = self.decoder[x[1]](x8[0], skip_connections, x[1])
-        elif self.use_multi_dec:
+        if self.use_multi_dec:
             xup00 = self.decoder[x[1]](x8[0], skip_connections)
         else:
             xup00 = self.decoder(x8[0], skip_connections)

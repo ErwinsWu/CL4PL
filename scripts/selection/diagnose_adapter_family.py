@@ -222,7 +222,7 @@ def diagnose(rows):
             "high_level_overlap": overlap,
         },
         "decision": {
-            "adapter_family": "channel" if use_channel else "lrra",
+            "adapter_family": "nlrra" if use_channel else "lrra",
             "use_film": use_film,
         },
         "thresholds": {
@@ -310,7 +310,6 @@ def main():
         dataset_name=args.old_domain,
         use_lrra=False,
         use_bnra=False,
-        use_stam=False,
         use_multi_dec=True,
     )
     model = load_pretrained_model(model, args.checkpoint, mapping="vanilla2new")

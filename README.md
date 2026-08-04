@@ -1,4 +1,4 @@
-# RIDE: Parameter-Efficient Sequential Domain Expansion for Path-Loss Map Prediction
+# RIDE: Parameter-Efficient Route-Isolated Domain Expansion for Path-Loss Map Prediction
 
 This repository contains the PyTorch implementation of **RIDE**, a deployment-oriented method for expanding a path-loss map predictor from a source domain to successive target domains.
 
@@ -17,6 +17,12 @@ The current implementation provides:
 
 The selection utilities consume training inputs and intermediate activations only. Validation data may select the training checkpoint; test data are reserved for final evaluation.
 
+## Architecture
+
+![RIDE-PMNet architecture](docs/figures/ride_pmnet_architecture.png)
+
+The shared PMNet encoder is frozen after source training. Each known domain activates its own sparse LRRA/NLRRA--FiLM correction route and reconstruction decoder. The checked-in UCLA and Boston configurations reproduce the route masks used in the paper.
+
 ## Repository layout
 
 ```text
@@ -27,9 +33,10 @@ scripts/selection/             Training-only site and adapter selection
 dataloader.py                  Canonical seeded dataset split
 train_ride.py                  Source and target training entry point
 eval_ride.py                   Common route evaluator
+docs/figures/                  Current RIDE architecture figure
 ```
 
-The earlier continual-learning baselines and their configuration files are retained for comparison.
+This release contains the current RIDE implementation only. Datasets, checkpoints, generated caches, logs, and legacy baseline implementations are intentionally excluded.
 
 ## Installation
 
@@ -59,7 +66,7 @@ First cache source statistics while the source data are available:
 
 ```bash
 python scripts/selection/diagnose_adapter_family.py prepare-source-stats \
-  --checkpoint checkpoints/ride/usc/USC_best_model_state_dict.pth \
+  --checkpoint checkpoints/ride/usc/USC_best_model.pth \
   --old_dataset ./USC/ \
   --source_stats outputs/selection/usc_source_stats.json
 ```
@@ -68,18 +75,18 @@ Then diagnose each target without target labels:
 
 ```bash
 python scripts/selection/diagnose_adapter_family.py diagnose-target \
-  --checkpoint checkpoints/ride/usc/USC_best_model_state_dict.pth \
+  --checkpoint checkpoints/ride/usc/USC_best_model.pth \
   --new_domain UCLA --new_dataset ./UCLA/ \
   --source_stats outputs/selection/usc_source_stats.json \
   --output outputs/selection/ucla_family.json
 
 python scripts/selection/analyze_adapter_site_shift.py prepare-source-stats \
-  --checkpoint checkpoints/ride/usc/USC_best_model_state_dict.pth \
+  --checkpoint checkpoints/ride/usc/USC_best_model.pth \
   --source-data ./USC/ \
   --source-stats outputs/selection/usc_site_stats.pt
 
 python scripts/selection/analyze_adapter_site_shift.py diagnose-target \
-  --checkpoint checkpoints/ride/usc/USC_best_model_state_dict.pth \
+  --checkpoint checkpoints/ride/usc/USC_best_model.pth \
   --target-data ./UCLA/ \
   --target-task UCLA \
   --source-stats outputs/selection/usc_site_stats.pt \
@@ -102,7 +109,7 @@ Each target template uses 1,331 training samples, equal to 10% of the USC traini
 ```bash
 python eval_ride.py \
   --config configs/ride/boston_target.yaml \
-  --checkpoint checkpoints/ride/boston/Boston_best_model_state_dict.pth \
+  --checkpoint checkpoints/ride/boston/Boston_best_model.pth \
   --tasks USC UCLA Boston \
   --output_csv outputs/ride_metrics.csv
 ```
@@ -116,8 +123,4 @@ The final-stage configuration retains the distinct UCLA and Boston masks, so eve
 - Target adaptation budget: 1,331 target training samples.
 - Shared encoder and earlier routes are frozen during target adaptation.
 - Checkpoints are selected by validation MSE; test metrics do not enter selection.
-- Data, full logs, and checkpoints are not distributed in this repository.
-
-## Legacy baselines
-
-The original `train.py`, `eval.py`, baseline model files, and top-level YAML configurations remain available to reproduce the repository's earlier FE, EWC, MAS, distillation, parallel-adapter, series-adapter, RCM, fine-tuning, and LRRA baselines.
+- Data, full logs, cached source statistics, generated selection outputs, and checkpoints are not distributed in this repository.

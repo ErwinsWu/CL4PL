@@ -14,13 +14,11 @@ model:
   task: UCLA
   tasks: [USC, UCLA, Boston]
   save_dir: checkpoints/ride/ucla
-  pretrained_model: checkpoints/ride/usc/USC_best_model_state_dict.pth
+  pretrained_model: checkpoints/ride/usc/USC_best_model.pth
   decoder_init_source: USC
   use_lrra: true
   use_bnra: false
-  use_stam: false
   use_multi_dec: true
-  use_dec_lrra: false
   adapter_type: nlrra
   adapter_type_by_task:
     USC: nlrra
